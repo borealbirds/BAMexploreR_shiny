@@ -81,14 +81,25 @@ predSERVER <- function(input, output, session, spp_list, layers, myMapProxy, rea
   sppNames <- sppMapname()
   bcr <- reactiveVals$bcrPred
 
-  observeEvent(input$versionSelPred,{
-    
+  # Display type the species list is currently shown in, to carry the selection over
+  display_shown <- "commonName"
+
+  # Rebuild the species list when the version OR the display type changes
+  # (it used to follow the version only, so after switching to "Species Code" the list
+  # kept common names and no selected species matched)
+  observeEvent(list(input$versionSelPred, input$sppDisplayPred), {
+    req(input$versionSelPred, input$sppDisplayPred)
+
     data <- .load_predictor_importance(input$versionSelPred)
-    available_spp <- unique(data$spp)
-    allSpp <- spp_tbl %>%
-      filter(speciesCode %in% available_spp) %>%
-      pull(!!sym(input$sppDisplayPred))
-    updateSelectizeInput(session, "sppPred", choices = allSpp, server = TRUE)
+    available <- spp_tbl %>% filter(speciesCode %in% unique(data$spp))
+
+    # Species already selected, as codes, shown again in the new display type
+    selected_codes <- spp_tbl$speciesCode[spp_tbl[[display_shown]] %in% input$sppPred]
+    display_shown <<- input$sppDisplayPred
+
+    allSpp <- available[[input$sppDisplayPred]]
+    selectedSpp <- available[[input$sppDisplayPred]][available$speciesCode %in% selected_codes]
+    updateSelectizeInput(session, "sppPred", choices = allSpp, selected = selectedSpp, server = TRUE)
     
     bcr_list <- if (input$versionSelPred == "v5") bcrv5.map$bcr else bcrv4.map$bcr
     
