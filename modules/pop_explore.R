@@ -189,34 +189,31 @@ popSERVER <- function(input, output, session, layers, myMapProxy, reactiveVals) 
                                                   purrr::map_lgl(spp_names, ~ input[[.x]] %||% FALSE)]
       
       # ---- Proceed with download ----
-      tiff_files <- c()
-      
+      # Write everything to a folder of its own and zip it from there, using full paths
+      # (no setwd(): the previous version wrote the CSVs to the app folder, then zipped
+      # from tempdir(), so the zip failed with "Some files do not exist")
+      out_dir <- tempfile("bam_pop_")
+      dir.create(out_dir)
+      on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+      tiff_files <- character()
       for (species_code in names(selected)) {
         raster_obj <- occRasters()$occurrence_rasters[[species_code]]
         tiff_name <- paste0(species_code, "_occurrence.tif")
-        writeRaster(raster_obj, file.path(tempdir(), tiff_name), overwrite = TRUE)
+        writeRaster(raster_obj, file.path(out_dir, tiff_name), overwrite = TRUE)
         tiff_files <- c(tiff_files, tiff_name)
       }
-      
+
       occ_csv <- "BAM_species_occurrence.csv"
       occ_out <- occRasters()$occurrence_summary %>% filter(species %in% names(selected))
-      readr::write_csv(occ_out, occ_csv)
-      
+      readr::write_csv(occ_out, file.path(out_dir, occ_csv))
+
       popsize_csv <- "BAM_species_popsize.csv"
       pop_out <- pop_aoi_result() %>% filter(species %in% names(selected))
-      readr::write_csv(pop_out, popsize_csv)
-      
-      all_files <- c(tiff_files, popsize_csv, occ_csv)
-      
-      # Create a ZIP file
-      setwd(tempdir())
-      zip::zip(zipfile = "BAM_population_estimates.zip", files = all_files)
-      
-      # Copy ZIP file to chosen location
-      file.copy("BAM_population_estimates.zip", file, overwrite = TRUE)
-      
-      # Clean up temporary files
-      unlink(c(tiff_files,"BAM_population_estimates.zip"), force = TRUE)
+      readr::write_csv(pop_out, file.path(out_dir, popsize_csv))
+
+      # Zip straight into the file Shiny sends to the browser
+      zip::zip(zipfile = file, files = c(tiff_files, popsize_csv, occ_csv), root = out_dir)
     },
     contentType = "application/zip"
   )
