@@ -337,6 +337,10 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       return()
     }
     
+    # New run: forget the display versions of the previous one (a layer name such as
+    # "Ovenbird_v5_2020" can come back with a different BCR selection)
+    rm(list = ls(reactiveVals$displayCache), envir = reactiveVals$displayCache)
+
     # Store in rv
     reactiveVals$sppSelectCache(sppMap)
     sppMap_layer <- lapply(sppMap, function(x) x[[1]])
@@ -354,7 +358,7 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       clearGroup("highlighted") %>%
       removeControl("legend_custom") %>%
       fitBounds(map_bounds[1], map_bounds[2], map_bounds[3], map_bounds[4]) %>%
-      .add_species_layers(., sppMap_layer)  %>%
+      .add_species_layers(., sppMap_layer, reactiveVals$displayCache, band = 1)  %>%
       addPolygons(data=bcr_map, color='black', fillColor = "white", fillOpacity = 0.05, weight=2, layerId = bcr_map$bcr, popup = ~bcr, group="BCR", options = leafletOptions(pane = "overlay"))
 
     # The legend is drawn by the legend observer in server.R
@@ -420,7 +424,7 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       clearImages() %>%
       clearControls() %>%
       clearGroup("Species Data") %>%  # Clear the previous band layer
-      .add_species_layers(., sppMap_layer)  # Add the new selected band layer
+      .add_species_layers(., sppMap_layer, reactiveVals$displayCache, band = band_index)  # Add the new selected band layer (reused if already shown)
 
     # Changing band triggers the legend observer in server.R
     reactiveVals$band(as.character(band_index))

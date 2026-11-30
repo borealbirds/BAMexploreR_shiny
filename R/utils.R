@@ -52,14 +52,40 @@
   list(pal = pal, range = rng_trim)
 }
 
-# Replace the map legend with the one of raster r
-.raster_legend <- function(map, r, title) {
-  vals <- values(.display_raster(r))
+# Display version of one layer (one species, one band), computed once and kept in `cache`
+# (an environment, one per session, emptied at each new run). Downsampling and reprojecting
+# reads the whole raster over the network, so the map layers and the legend share this result
+# instead of each redoing it, and switching back to a band already shown costs nothing.
+# Returns the raster to draw (values outside the palette range set to NA), its palette, and
+# the values the legend needs (the palette range, plus NA if the layer has missing values).
+.display_layer <- function(cache, key, r) {
+  if (!is.null(cache[[key]])) return(cache[[key]])
+
+  display <- .display_raster(r)
+  vals <- values(display)
+  palette <- .density_palette(vals)
+  display[display < palette$range[1] | display > palette$range[2]] <- NA
+
+  entry <- list(
+    raster = display,
+    pal = palette$pal,
+    legend_values = c(palette$range, if (anyNA(vals)) NA)
+  )
+  assign(key, entry, envir = cache)
+  entry
+}
+
+# Key of a layer in the display cache
+.display_key <- function(layer_name, band) paste(layer_name, band, sep = "|")
+
+# Replace the map legend with the one of raster r (layer `layer_name`, band `band`)
+.raster_legend <- function(map, cache, layer_name, band, r, title) {
+  entry <- .display_layer(cache, .display_key(layer_name, band), r)
   map %>%
     clearControls() %>%
     addLegend(
-      pal = .density_palette(vals)$pal,
-      values = vals,
+      pal = entry$pal,
+      values = entry$legend_values,
       title = title,
       position = "bottomright",
       opacity = 1,
@@ -67,23 +93,21 @@
     )
 }
 
-.add_species_layers <- function(map, sppMap) {
+# Add one raster layer per species (all of band `band`), using the display cache
+.add_species_layers <- function(map, sppMap, cache, band) {
 
   added_layers <- c()
 
   # Loop through species and add raster layers
   for (spp_name in names(sppMap)) {
 
-    raster_layer <- .display_raster(sppMap[[spp_name]])
-    vals <- values(raster_layer)
-    palette <- .density_palette(vals)
-    pal <- palette$pal
-    rng_trim <- palette$range
+    entry <- .display_layer(cache, .display_key(spp_name, band), sppMap[[spp_name]])
+    raster_layer <- entry$raster
+    pal <- entry$pal
 
     # get extent after crop
     r_ext <- ext(raster_layer)
 
-    raster_layer[raster_layer < rng_trim[1] | raster_layer > rng_trim[2]] <- NA
     map <- map %>%
       addRasterImage(raster_layer, colors = pal, group = spp_name, layerId = spp_name) %>%
       #addRasterImage(raster_layer, colors = pal, group = spp_name, layerId = spp_name) %>%

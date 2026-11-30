@@ -45,7 +45,10 @@ server <- function(input, output, session) {
     inserted_ids = reactiveVal(character()),
     data_ready = reactiveVal(FALSE),
     band = reactiveVal(NULL),
-    sppOnMap = reactiveVal(NULL)
+    sppOnMap = reactiveVal(NULL),
+    # Display versions of the layers of the current run, one per layer and band
+    # (see .display_layer() in R/utils.R). Not reactive: emptied at each new run.
+    displayCache = new.env(parent = emptyenv())
   )
 
   # Help Component
@@ -144,7 +147,9 @@ server <- function(input, output, session) {
     } else {
       "Detection distance (km)"
     }
-    myMap %>% .raster_legend(cache[[selected]][[band_index]], legend_title)
+    # Uses the display version already computed for the map layer (no second download)
+    myMap %>% .raster_legend(reactiveValsList$displayCache, selected, band_index,
+                             cache[[selected]][[band_index]], legend_title)
   })
   
   
