@@ -127,12 +127,14 @@ popSERVER <- function(input, output, session, layers, myMapProxy, reactiveVals) 
     }
   })
   
+  # plot = FALSE: the app draws its own map in output$popOccPlot, so the plot
+  # bam_occurrence() would draw for every species is never seen
   occRasters <- reactive({
     req(sppMap())
     if(input$quantileType == "Lorenzo"){
-      pop_aoi_result <- bam_occurrence(sppMap())
+      pop_aoi_result <- bam_occurrence(sppMap(), plot = FALSE)
     } else {
-      pop_aoi_result <- bam_occurrence(sppMap(), quantile = quantile())
+      pop_aoi_result <- bam_occurrence(sppMap(), quantile = quantile(), plot = FALSE)
     }
   })
 
