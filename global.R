@@ -26,7 +26,11 @@ suppressPackageStartupMessages({
 
 # data component related
 bcrv4.map <- vect('www/data/4326/BAM_BCRNMv4_4326.shp')
-bcrv5.map <- vect('www/data/4326/BAM_BCRNMv5_4326.shp')
+# Display-only copy of the v5 BCRs, simplified at 0.01 degrees (~1 km) with
+# terra::simplifyGeom(preserveTopology = TRUE): 4.2 M -> 0.5 M vertices, and 22.6 MB -> 2.9 MB
+# sent to the browser for the map. Used for the map, the BCR names and map bounds only;
+# cropping and masking the rasters still uses the full-resolution BCRNMv5 below.
+bcrv5.map <- vect('www/data/4326/BAM_BCRNMv5_4326_simplified.shp')
 BCRNMv4 <- vect('www/data/3978/BAM_BCRNMv4_3978.shp')
 BCRNMv5 <- vect('www/data/3978/BAM_BCRNMv5_3978.shp')
 load("www/data/sysdata.rda")
