@@ -290,16 +290,10 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       spp_listfinal <- .filter_species_by_bcr(birdlist, spp_listsub, selected_subunits())
     }
     
+    # Species with no map for the selected extent: reported once processing is done
+    # (shown here, the message was replaced by "Please wait" and closed by removeModal())
     dropped <- setdiff(spp_listsub, spp_listfinal)
-    
-    if(length(dropped) >0){
-      showModal(modalDialog(
-      title = "Some species were removed from the download",
-      paste0("No map was available for species: ", dropped),
-      easyClose = TRUE,
-      footer = NULL))
-    }
-  
+
     spp_filtered <- spp_list %>%
       filter(speciesCode %in% spp_listfinal) %>%
       pull(!!sym(input$sppDisplay)) %>%
@@ -364,7 +358,19 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       addPolygons(data=bcr_map, color='black', fillColor = "white", fillOpacity = 0.05, weight=2, layerId = bcr_map$bcr, popup = ~bcr, group="BCR", options = leafletOptions(pane = "overlay"))
 
     # The legend is drawn by the legend observer in server.R
-    removeModal()
+    if (length(dropped) > 0) {
+      # Replaces "Please wait"; names shown the way the user chose to display species
+      dropped_names <- spp_list %>%
+        filter(speciesCode %in% dropped) %>%
+        pull(!!sym(input$sppDisplay))
+      showModal(modalDialog(
+        title = "Some species were removed from the download",
+        paste0("No map is available for the selected extent for: ", paste(dropped_names, collapse = ", "), "."),
+        easyClose = TRUE,
+        footer = modalButton("OK")))
+    } else {
+      removeModal()
+    }
     
     # Band selection only exists once a v5 run is displayed (v4 rasters have a single band)
     if(input$versionSel == "v5"){
