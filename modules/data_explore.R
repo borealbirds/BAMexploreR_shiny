@@ -80,6 +80,7 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       }else{
         sppSelect <- input$sppSelect
       }
+      
       # BCRs available for this species
       # In v4 all BCRs are available for all species; birdlist only holds v5 BCRs
       valid_bcr <- if (input$versionSel == "v4") subunit_names() else
@@ -289,10 +290,32 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     }else{
       spp_listfinal <- .filter_species_by_bcr(birdlist, spp_listsub, selected_subunits())
     }
-    
+
+    # More than one BCR: the layer is cropped from the mosaic of their region
+    # (Canada, Alaska or Lower48), which does not exist for every species
+    no_mosaic <- character()
+    if (input$versionSel == "v5" && length(selected_subunits()) > 1) {
+      has_mosaic <- vapply(spp_listfinal, function(sp) isTRUE(birdlist[birdlist$bcr == region, sp]), logical(1))
+      no_mosaic <- spp_listfinal[!has_mosaic]
+      spp_listfinal <- spp_listfinal[has_mosaic]
+    }
+
     # Species with no map for the selected extent: reported once processing is done
     # (shown here, the message was replaced by "Please wait" and closed by removeModal())
-    dropped <- setdiff(spp_listsub, spp_listfinal)
+    dropped <- setdiff(spp_listsub, c(spp_listfinal, no_mosaic))
+
+    # One line per reason, names shown the way the user chose to display species
+    display_names <- function(codes) {
+      spp_list %>% filter(speciesCode %in% codes) %>% pull(!!sym(input$sppDisplay))
+    }
+    removed_msg <- tagList(
+      if (length(dropped) > 0)
+        p("No map is available for the selected extent for: ",
+          paste(display_names(dropped), collapse = ", "), "."),
+      if (length(no_mosaic) > 0)
+        p("No ", region, " mosaic is available for: ", paste(display_names(no_mosaic), collapse = ", "),
+          ". Select one BCR at a time to see their maps.")
+    )
 
     spp_filtered <- spp_list %>%
       filter(speciesCode %in% spp_listfinal) %>%
@@ -332,8 +355,9 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     if (length(sppMap) == 0) {
       showModal(modalDialog(
         title = "No map available for download for the species / BCR selected",
+        removed_msg,
         easyClose = TRUE,
-        footer = NULL))
+        footer = modalButton("OK")))
       return()
     }
     
@@ -362,14 +386,11 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       addPolygons(data=bcr_map, color='black', fillColor = "white", fillOpacity = 0.05, weight=2, layerId = bcr_map$bcr, popup = ~bcr, group="BCR", options = leafletOptions(pane = "overlay"))
 
     # The legend is drawn by the legend observer in server.R
-    if (length(dropped) > 0) {
-      # Replaces "Please wait"; names shown the way the user chose to display species
-      dropped_names <- spp_list %>%
-        filter(speciesCode %in% dropped) %>%
-        pull(!!sym(input$sppDisplay))
+    if (length(dropped) > 0 || length(no_mosaic) > 0) {
+      # Replaces "Please wait"
       showModal(modalDialog(
         title = "Some species were removed from the download",
-        paste0("No map is available for the selected extent for: ", paste(dropped_names, collapse = ", "), "."),
+        removed_msg,
         easyClose = TRUE,
         footer = modalButton("OK")))
     } else {
