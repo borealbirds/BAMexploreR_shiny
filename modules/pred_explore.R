@@ -28,7 +28,14 @@ barchartUI <- function(id) {
   ns <- NS(id)
   
   tagList(
-    plotOutput(ns("predbarchart"), height = "700px")
+    # Fills the plot area until a first plot is built with "Visualize results"
+    div(id = ns("predPlaceholder"),
+        style = "height: 700px; display: flex; align-items: center; justify-content: center;
+                 border: 2px dashed grey; border-radius: 8px; padding: 40px; text-align: center;
+                 color: white !important; font-size: 18px;",
+        HTML("Select a species, an extent and a type of grouping,<br>then click &laquo;&nbsp;Visualize results&nbsp;&raquo; to display the results.")),
+    shinyjs::hidden(div(id = ns("predPlotBox"),
+        plotOutput(ns("predbarchart"), height = "700px")))
   )
 }
 
@@ -199,6 +206,10 @@ predSERVER <- function(input, output, session, spp_list, layers, myMapProxy, rea
 
     req(p)
     pred_plot(p + theme(plot.title = element_text(size = 18, face = "bold", hjust = 0.5)))
+
+    # First plot: replace the placeholder message with the plot
+    shinyjs::hide("predPlaceholder")
+    shinyjs::show("predPlotBox")
   })
   
   
