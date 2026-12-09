@@ -18,8 +18,24 @@ exploreUI <- function(id, opt) {
                                  maxOptions = 999, closeOnSelect = FALSE)),
    div(style = "color: white !important; margin: 15px; margin-top: 10px; font-size:13px;font-weight: bold", "  --  Or  --"),
    selectInput(ns("sppGroup"), label = div(style = "font-size:13px;margin-top: -10px;", "Select a group of species:"), choices = c("Please select", spp.grp), selected = "Please select"),
-   div(style = "color: white !important; margin-top: 20px; font-size:13px;", "Select the model extent:"),
-   uiOutput(ns("bcrCheckboxes")),
+   radioButtons(ns("extentType"), label = div(style = "color: white !important; margin-top: 20px; font-size:13px;", "Select the model extent:"),
+                choices = c("BCR" = "bcr", "Upload my study area" = "upload"),
+                selected = "bcr", inline = TRUE),
+   # "Browse..." button in grey (the sidebar text is white)
+   tags$style(HTML(".aoi-upload .btn-file { color: grey !important; }")),
+   conditionalPanel(
+     condition = "input.extentType == 'upload'", ns = ns, class = "aoi-upload",
+     fileInput(ns("aoiFile"), label = div(style = "font-size:13px;", "Upload a study area (polygon):"),
+               multiple = TRUE,
+               accept = c(".gpkg", ".geojson", ".json", ".kml", ".zip", ".shp", ".shx", ".dbf", ".prj", ".cpg")),
+     div(style = "color: white !important; font-size:11px; margin-top: -15px; margin-bottom: 10px;",
+         "GeoPackage, GeoJSON, KML, a zipped shapefile, or all the files of a shapefile (.shp, .shx, .dbf, .prj) selected together.")
+   ),
+   # BCR boxes are only shown when the extent is a BCR selection
+   conditionalPanel(
+     condition = "input.extentType == 'bcr'", ns = ns,
+     uiOutput(ns("bcrCheckboxes"))
+   ),
    uiOutput(ns("yrSelect")),
    actionButton(ns("getLayerNM"), "Visualize model(s)", icon = icon(name = "fas fa-crow", lib = "font-awesome"), style="width:250px"),
   )
@@ -38,8 +54,13 @@ dwdUI <- function(id) {
   tagList(
     useShinyjs(),
     tags$style(type="text/css", "#downloadData {background-color:white;color: black}"),
+    # downloadButton() is a link (<a>): browsers ignore "disabled" on links, so the click
+    # still went through and, with no model checked, saved Shiny's error page as an .html file
+    tags$style(type="text/css", sprintf(
+      "#%1$s[disabled], #%1$s.disabled {pointer-events: none; opacity: 0.5; cursor: not-allowed;}",
+      ns("dwdNMoutput"))),
     div(style = "margin-top: 40px;",
-        hidden(downloadButton(ns("dwdNMoutput"), "Download selected model(s)")),
+        hidden(shinyjs::disabled(downloadButton(ns("dwdNMoutput"), "Download selected model(s)"))),
     )
   )
 }
@@ -87,20 +108,19 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
         birdlist$bcr[apply(birdlist[, sppSelect, drop = FALSE], 1, all)]
       
       checkbox_list <- lapply(subunit_names(), function(name) {
-        
+
         cb <- checkboxInput(
           inputId = ns(name),
           label = name,
           value = name %in% bcrCache()
         )
-        
+
         # Disable if species/BCR combination is FALSE
         if (!name %in% valid_bcr) {
           cb <- shinyjs::disabled(cb)
           cb <- shiny::tagAppendAttributes(cb, class = "disabled-bcr")
-        } else {
-          cb
         }
+        cb
       })
       
       div(
@@ -151,15 +171,41 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     subunit_names()[map_lgl(subunit_names(), ~ input[[.x]] %||% FALSE)]
   })
   
-  observeEvent(selected_subunits(),{
+  # Uploaded study area, dissolved into one polygon in EPSG:3978 (NULL until a valid file is read)
+  studyarea <- reactiveVal(NULL)
+
+  observeEvent(input$aoiFile, {
+    aoi <- tryCatch(.read_studyarea(input$aoiFile), error = function(e) {
+      showModal(modalDialog(
+        title = "The study area could not be read",
+        conditionMessage(e),
+        easyClose = TRUE,
+        footer = modalButton("OK")))
+      NULL
+    })
+    studyarea(aoi)
+  })
+
+  observeEvent(list(selected_subunits(), input$extentType, studyarea()),{
     req(input$getLayerNM[1] ==0)
-    req(layers$bcr_reactive())  
-    
-    bcr_map <- layers$bcr_reactive() 
-    selected_units <- subset(bcr_map, bcr_map$bcr %in% selected_subunits())
-    
+    req(layers$bcr_reactive())
+
     myMapProxy %>% clearGroup("highlighted")
-    
+
+    # Uploaded study area: show it instead of the checked BCRs
+    if (identical(input$extentType, "upload")) {
+      req(studyarea())
+      aoi <- terra::project(studyarea(), "EPSG:4326")
+      bb <- terra::ext(aoi)
+      myMapProxy %>%
+        fitBounds(bb$xmin, bb$ymin, bb$xmax, bb$ymax) %>%
+        addPolygons(data = st_as_sf(aoi), color = "red", weight = 3, fill = FALSE, group = "highlighted", options = leafletOptions(pane = "overlay"))
+      return()
+    }
+
+    bcr_map <- layers$bcr_reactive()
+    selected_units <- subset(bcr_map, bcr_map$bcr %in% selected_subunits())
+
     if (length(selected_units) == 0) {
       return(NULL)
     }
@@ -224,20 +270,41 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
   
   observeEvent(input$getLayerNM,{
     
-    if(length(selected_subunits())==0 || is.null(input$sppSelect)){
+    use_aoi <- identical(input$extentType, "upload")
+
+    if(is.null(input$sppSelect) ||
+       (use_aoi && is.null(studyarea())) ||
+       (!use_aoi && length(selected_subunits()) == 0)){
         # show pop-up ...
         showModal(modalDialog(
-          title = "You must select both a species and a data extent before proceeding.",
+          title = if (use_aoi) "You must select a species and upload a study area before proceeding."
+                  else "You must select both a species and a data extent before proceeding.",
           easyClose = TRUE,
           footer = modalButton("OK")))
+        return()
       }
 
-    req(layers$bcr_reactive(), selected_subunits(), input$sppSelect)  # Ensure both are available
-  
+    req(layers$bcr_reactive())
+
+    # Extent of the run: the checked BCRs, or the BCRs the uploaded study area overlaps
+    aoi <- if (use_aoi) studyarea() else NULL
+    sel <- if (use_aoi) .studyarea_bcr(aoi, input$versionSel) else selected_subunits()
+
+    if (length(sel) == 0) {
+      showModal(modalDialog(
+        title = "Study area outside the model extent",
+        "The uploaded study area does not overlap any BCR of the selected model version.",
+        easyClose = TRUE,
+        footer = modalButton("OK")))
+      return()
+    }
+
+    # Polygon the rasters are cropped and masked to (NULL: the raster is used as is)
+    crop_vec <- aoi
+
     # test on BCR: in v5, a multi-BCR selection must fall within one mosaic
     region <- NULL
     if (input$versionSel == "v5") {
-      sel <- selected_subunits()
       bcr_groups <- list(Canada = c("Canada", can.bcr),
                          Alaska = c("Alaska", alaska.bcr),
                          Lower48 = c("Lower48", lower48.bcr))
@@ -246,22 +313,20 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
 
       if (length(mosaic) == 0) {
         showModal(modalDialog(
-          title = "Invalid BCR selection",
-          "The selected BCRs must all belong to the same region (Canada, Alaska or Lower 48).",
+          title = if (use_aoi) "Invalid study area" else "Invalid BCR selection",
+          if (use_aoi) paste0("The study area overlaps BCRs from more than one region (", paste(sel, collapse = ", "),
+                              "). It must fall within a single region (Canada, Alaska or Lower 48).")
+          else "The selected BCRs must all belong to the same region (Canada, Alaska or Lower 48).",
           easyClose = TRUE,
           footer = modalButton("OK")))
         return()
       }
 
       region <- if (length(sel) == 1) sel else mosaic[1]
-      bcr.crop <- if (length(sel) == 1) {
-                   sel
-                  } else if (length(sel) >1 && all(!sel %in% c("Canada", "Alaska", "Lower48"))) {
-                    bcr.3978 <- if (input$versionSel == "v5") BCRNMv5 else BCRNMv4
-                    bcr.3978[values(bcr.3978)$bcr %in% sel]
-                  } else {
-                    mosaic[1]
-                  }
+      # Several BCRs checked: crop the region mosaic to them
+      if (!use_aoi && length(sel) > 1 && all(!sel %in% c("Canada", "Alaska", "Lower48"))) {
+        crop_vec <- BCRNMv5[values(BCRNMv5)$bcr %in% sel]
+      }
     }
 
     bcr_map <- layers$bcr_reactive() %>% st_as_sf()
@@ -285,16 +350,16 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     yearSelect <- if(input$versionSel == "v5") input$modYr else NULL
     
     # Test on what is available
-    if(any(selected_subunits() == "mosaic") || input$versionSel == "v4"){
+    if(any(sel == "mosaic") || input$versionSel == "v4"){
       spp_listfinal <- spp_listsub
     }else{
-      spp_listfinal <- .filter_species_by_bcr(birdlist, spp_listsub, selected_subunits())
+      spp_listfinal <- .filter_species_by_bcr(birdlist, spp_listsub, sel)
     }
 
     # More than one BCR: the layer is cropped from the mosaic of their region
     # (Canada, Alaska or Lower48), which does not exist for every species
     no_mosaic <- character()
-    if (input$versionSel == "v5" && length(selected_subunits()) > 1) {
+    if (input$versionSel == "v5" && length(sel) > 1) {
       has_mosaic <- vapply(spp_listfinal, function(sp) isTRUE(birdlist[birdlist$bcr == region, sp]), logical(1))
       no_mosaic <- spp_listfinal[!has_mosaic]
       spp_listfinal <- spp_listfinal[has_mosaic]
@@ -322,36 +387,26 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       pull(!!sym(input$sppDisplay)) %>%
       gsub(" ", "_", .)
     
+    url <- version.url$url[version.url$version == input$versionSel]
     sppMap <- list()
     for (i in seq_along(spp_listfinal)){
       spp <- spp_listfinal[i]
       spp_name <- spp_filtered[i]
-      
-      url <- version.url$url[version.url$version ==input$versionSel]
+
       if (input$versionSel == "v4") {
-        r <- rast(paste0(url,"pred-", spp, "-CAN-Mean.tif"))
+        r <- .crop_to_extent(rast(paste0(url,"pred-", spp, "-CAN-Mean.tif")), crop_vec)
         rast_names <- paste(spp_name, input$versionSel, sep = "_")
-        sppMap[[rast_names]] <- r 
+        sppMap[[rast_names]] <- r
       } else if (input$versionSel == "v5") {
-        if(length(yearSelect) == 1){
-          r <- rast(paste0(url,"/",spp,"/", region, "/", spp,"_", region, "_", yearSelect, ".tif"))
-          if(inherits(bcr.crop, "SpatVector")){
-            r <- mask(crop(r, bcr.crop), bcr.crop)
-          }
-          rast_names <- paste(spp_name, input$versionSel, yearSelect, sep = "_")
+        for (yr in yearSelect){
+          r <- rast(paste0(url,"/",spp,"/", region, "/", spp,"_", region, "_", yr, ".tif"))
+          r <- .crop_to_extent(r, crop_vec)
+          rast_names <- paste(spp_name, input$versionSel, yr, sep = "_")
           sppMap[[rast_names]] <- r
-        }else{
-          for (yr in yearSelect){
-            r <- rast(paste0(url,"/",spp,"/", region, "/", spp,"_", region, "_", yr, ".tif"))
-            rast_names <- paste(spp_name, input$versionSel, yr, sep = "_")
-            sppMap[[rast_names]] <- r
-          }        
         }
       }
     }
-    
-    #sppMap <- bam_get_layer(spp_listfinal, input$versionSel, destfile = tempdir(), crop_ext= NULL, year = yearSelect, bcrNM=selected_subunits())
-    
+
     if (length(sppMap) == 0) {
       showModal(modalDialog(
         title = "No map available for download for the species / BCR selected",
@@ -368,22 +423,31 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     # Store in rv
     reactiveVals$sppSelectCache(sppMap)
     sppMap_layer <- lapply(sppMap, function(x) x[[1]])
-    reactiveVals$bcrCache(selected_subunits())
-    
+    reactiveVals$bcrCache(sel)
+    reactiveVals$studyareaCache(aoi)
+
     reactiveVals$band("1")
     reactiveVals$sppOnMap(names(sppMap)[1])
-    
-    bbox_vals <- terra::ext(bcr_map)
+
+    # Zoom to the study area when one was uploaded, otherwise to the BCRs
+    aoi_4326 <- if (use_aoi) terra::project(aoi, "EPSG:4326") else NULL
+    bbox_vals <- terra::ext(if (use_aoi) aoi_4326 else bcr_map)
     map_bounds <- c(bbox_vals$xmin, bbox_vals$ymin, bbox_vals$xmax, bbox_vals$ymax)
-    
+
     myMapProxy %>%
       clearControls() %>%
       #clearGroup("BCR") %>%
       clearGroup("highlighted") %>%
+      clearGroup("Study area") %>%
       removeControl("legend_custom") %>%
       fitBounds(map_bounds[1], map_bounds[2], map_bounds[3], map_bounds[4]) %>%
       .add_species_layers(., sppMap_layer, reactiveVals$displayCache, band = 1)  %>%
       addPolygons(data=bcr_map, color='black', fillColor = "white", fillOpacity = 0.05, weight=2, layerId = bcr_map$bcr, popup = ~bcr, group="BCR", options = leafletOptions(pane = "overlay"))
+
+    if (use_aoi) {
+      myMapProxy %>%
+        addPolygons(data = st_as_sf(aoi_4326), color = "red", fill = FALSE, weight = 3, group = "Study area", options = leafletOptions(pane = "overlay"))
+    }
 
     # The legend is drawn by the legend observer in server.R
     if (length(dropped) > 0 || length(no_mosaic) > 0) {
@@ -421,7 +485,7 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
    
     # Add download button to UI
     shinyjs::show("dwdNMoutput")
-    shinyjs::disable("dwdNMoutput")
+    .toggle_download("dwdNMoutput", FALSE)
 
     reactiveVals$data_ready(TRUE)
     
@@ -457,11 +521,8 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
     spp_names <- names(reactiveVals$sppSelectCache())
     selected <- reactiveVals$sppSelectCache()[spp_names %in% names(input) & 
                                                 purrr::map_lgl(spp_names, ~ input[[.x]] %||% FALSE)]
-    if (length(selected) == 0) {
-      shinyjs::disable("dwdNMoutput")  # Disable button
-    } else {
-      shinyjs::enable("dwdNMoutput")   # Enable button
-    }
+    # Enabled only when at least one model is checked
+    .toggle_download("dwdNMoutput", length(selected) > 0)
   })
   
   ###########################################################
@@ -478,25 +539,99 @@ exploreSERVER <- function(input, output, session, spp_list, layers, myMapProxy, 
       selected <- reactiveVals$sppSelectCache()[spp_names %in% names(input) &
                                                   purrr::map_lgl(spp_names, ~ input[[.x]] %||% FALSE)]
       
+      # The button is disabled without a checked model; never build an empty zip
+      if (length(selected) == 0) return(invisible(NULL))
+
       # ---- Proceed with download ----
-      tiff_files <- c()
-      
+      # Write to a folder of its own and zip from there with full paths (no setwd():
+      # it changed the app's working directory for the rest of the session)
+      out_dir <- tempfile("bam_nm_")
+      dir.create(out_dir)
+      on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+      tiff_files <- character()
       for (species_code in names(selected)) {
-        raster_obj <- selected[[species_code]]
         tiff_name <- paste0(species_code, ".tif")
-        writeRaster(raster_obj, file.path(tempdir(), tiff_name), overwrite = TRUE)
+        writeRaster(selected[[species_code]], file.path(out_dir, tiff_name), overwrite = TRUE)
         tiff_files <- c(tiff_files, tiff_name)
       }
-      
-      # Create a ZIP file
-      setwd(tempdir())
-      zip::zip(zipfile = "BAM_NM_output.zip", files = tiff_files)
-      
-      # Copy ZIP file to chosen location
-      file.copy("BAM_NM_output.zip", file, overwrite = TRUE)
-      
-      # Clean up temporary files
-      unlink(c(tiff_files, "BAM_NM_output.zip"), force = TRUE)
-    }
+
+      # Zip straight into the file Shiny sends to the browser
+      zip::zip(zipfile = file, files = tiff_files, root = out_dir)
+    },
+    contentType = "application/zip"
   )
+}
+
+# Enable or disable a downloadButton(). It is a link (<a>), so on top of shinyjs's
+# "disabled" attribute it gets the "disabled" class, which the CSS in dwdUI() makes unclickable
+.toggle_download <- function(id, enabled) {
+  shinyjs::toggleState(id, condition = enabled)
+  shinyjs::toggleClass(id, "disabled", condition = !enabled)
+}
+
+######################## #
+### Study area helpers ####
+######################## #
+
+# Read the files of a fileInput() as one polygon in EPSG:3978 (the CRS of the model rasters).
+# Accepts a GeoPackage, GeoJSON, KML, a zipped shapefile, or the files of a shapefile.
+.read_studyarea <- function(files) {
+  # fileInput() renames uploads (0.shp, 1.dbf, ...): restore the names so the
+  # parts of a shapefile are found next to each other
+  dir <- tempfile("studyarea_")
+  dir.create(dir)
+  file.copy(files$datapath, file.path(dir, files$name))
+
+  for (z in files$name[tolower(tools::file_ext(files$name)) == "zip"]) {
+    utils::unzip(file.path(dir, z), exdir = dir)
+  }
+
+  candidates <- list.files(dir, pattern = "\\.(shp|gpkg|geojson|json|kml)$",
+                           recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+  if (length(candidates) == 0) {
+    stop("No spatial file found. Upload a .gpkg, .geojson, .kml, a zipped shapefile, ",
+         "or all the files of a shapefile (.shp, .shx, .dbf, .prj) selected together.")
+  }
+  if (length(candidates) > 1) {
+    stop("Several spatial files were uploaded (", paste(basename(candidates), collapse = ", "),
+         "). Upload a single study area.")
+  }
+
+  if (tolower(tools::file_ext(candidates)) == "shp") {
+    stem <- tools::file_path_sans_ext(candidates)
+    missing_parts <- c("shx", "dbf", "prj")[!file.exists(paste0(stem, ".", c("shx", "dbf", "prj"))) &
+                                            !file.exists(paste0(stem, ".", toupper(c("shx", "dbf", "prj"))))]
+    if (length(missing_parts) > 0) {
+      stop("The shapefile is incomplete: missing .", paste(missing_parts, collapse = ", ."),
+           ". Select all its files together, or upload them as a .zip.")
+    }
+  }
+
+  v <- terra::vect(candidates)
+
+  if (nrow(v) == 0 || terra::geomtype(v) != "polygons") {
+    stop("The study area must contain polygons.")
+  }
+  if (terra::crs(v) == "") {
+    stop("The study area has no coordinate reference system.")
+  }
+
+  v <- terra::project(v, "EPSG:3978")
+  terra::aggregate(terra::makeValid(v))
+}
+
+# BCR subunits (not the Canada / Alaska / Lower48 mosaics) that the study area overlaps
+.studyarea_bcr <- function(aoi, version) {
+  bcr_map <- if (version == "v5") bcrv5.map else bcrv4.map
+  bcr_map <- bcr_map[!bcr_map$bcr %in% c("Canada", "Alaska", "Lower48"), ]
+  hits <- terra::relate(bcr_map, terra::project(aoi, terra::crs(bcr_map)), relation = "intersects")
+  unique(bcr_map$bcr[apply(hits, 1, any)])
+}
+
+# Crop and mask a raster to a polygon (returned unchanged when ext is NULL)
+.crop_to_extent <- function(r, ext) {
+  if (is.null(ext)) return(r)
+  if (!terra::same.crs(r, ext)) ext <- terra::project(ext, terra::crs(r))
+  terra::mask(terra::crop(r, ext), ext)
 }

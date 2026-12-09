@@ -41,6 +41,7 @@ server <- function(input, output, session) {
     sppListCache = reactiveVal(NULL),
     sppSelectCache = reactiveVal(NULL),
     bcrCache = reactiveVal(NULL),
+    studyareaCache = reactiveVal(NULL),
     bcrPred =  reactiveVal(NULL),
     inserted_ids = reactiveVal(character()),
     data_ready = reactiveVal(FALSE),

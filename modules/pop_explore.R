@@ -150,10 +150,16 @@ popSERVER <- function(input, output, session, layers, myMapProxy, reactiveVals) 
     bcr <- bcr[!bcr$bcr %in% c("Canada", "Alaska", "Lower48"), ]
     bcr <- terra::crop(terra::project(bcr, terra::crs(rpop)), terra::ext(rpop))
     bcr_sel <- bcr[bcr$bcr %in% reactiveVals$bcrCache(), ]
+    aoi <- reactiveVals$studyareaCache()
 
     terra::plot(rpop, main = input$sppCache, col = c("white", "darkgreen"))
     terra::lines(bcr, col = "grey50", lwd = 1)
-    if (nrow(bcr_sel) > 0) terra::lines(bcr_sel, col = "black", lwd = 2)
+    if (!is.null(aoi)) {
+      # Uploaded study area: its edge replaces the BCR highlight
+      terra::lines(terra::project(aoi, terra::crs(rpop)), col = "red", lwd = 3)
+    } else if (nrow(bcr_sel) > 0) {
+      terra::lines(bcr_sel, col = "black", lwd = 2)
+    }
   })
   
   output$popOccTbl <- DT::renderDataTable({
